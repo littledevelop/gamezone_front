@@ -8,7 +8,9 @@ import { isAdminOrStaff } from "../utils/auth";
 import GameSessionStartModal from "../components/game-session/GameSessionStartModal";
 import GameSessionDetailModal from "../components/game-session/GameSessionDetailModal";
 
-const CAMERA_SERVICE_URL = "http://localhost:6100";
+const CAMERA_SERVICE_URL =
+    import.meta.env.VITE_CAMERA_SERVICE_URL ||
+    `http://${window.location.hostname}:6100`;
 
 function GameSession() {
     const canManage = isAdminOrStaff();
@@ -285,7 +287,9 @@ function GameSession() {
 
             if (!response.ok || !data.success) {
                 throw new Error(
-                    data.message || "Photo capture failed."
+                    data.error ||
+                    data.message ||
+                    "Photo capture failed."
                 );
             }
 

@@ -7,8 +7,29 @@ import QRDisplay from "./pages/QRDisplay.jsx";
 import QRKiosk from "./pages/QRKiosk.jsx";
 import ReelView from "./pages/ReelView.jsx";
 function App() {
+    const storedToken = localStorage.getItem("token");
+    let tokenIsValid = false;
+
+    if (storedToken) {
+        try {
+            const payload = JSON.parse(
+                atob(storedToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))
+            );
+            tokenIsValid =
+                typeof payload.exp !== "number" ||
+                payload.exp * 1000 > Date.now();
+        } catch {
+            tokenIsValid = false;
+        }
+    }
+
+    if (storedToken && !tokenIsValid) {
+        localStorage.removeItem("token");
+        localStorage.removeItem("user");
+    }
+
     const [isLoggedIn, setIsLoggedIn] = useState(
-        !!localStorage.getItem("token")
+        tokenIsValid
     );
 
     const handleLogin = () => {
