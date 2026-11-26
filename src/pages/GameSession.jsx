@@ -8,9 +8,32 @@ import { isAdminOrStaff } from "../utils/auth";
 import GameSessionStartModal from "../components/game-session/GameSessionStartModal";
 import GameSessionDetailModal from "../components/game-session/GameSessionDetailModal";
 
-const CAMERA_SERVICE_URL =
-    import.meta.env.VITE_CAMERA_SERVICE_URL ||
-    `http://${window.location.hostname}:6100`;
+const configuredCameraServiceUrl =
+    import.meta.env.VITE_CAMERA_SERVICE_URL?.trim();
+const CAMERA_SERVICE_URL = configuredCameraServiceUrl
+    ? configuredCameraServiceUrl.replace(/\/+$/, "")
+    : import.meta.env.DEV
+      ? `http://${window.location.hostname}:6100`
+      : "";
+
+const getCameraServiceUrl = () => {
+    if (!CAMERA_SERVICE_URL) {
+        throw new Error(
+            "Camera service is not configured. Set VITE_CAMERA_SERVICE_URL in the deployment environment."
+        );
+    }
+
+    if (
+        import.meta.env.PROD &&
+        !/^https:\/\//i.test(CAMERA_SERVICE_URL)
+    ) {
+        throw new Error(
+            "The deployed camera service URL must use HTTPS. Configure VITE_CAMERA_SERVICE_URL with a secure camera-service endpoint."
+        );
+    }
+
+    return CAMERA_SERVICE_URL;
+};
 
 function GameSession() {
     const canManage = isAdminOrStaff();
@@ -258,7 +281,7 @@ function GameSession() {
             const cameraId = "camera_1";
 
             const response = await fetch(
-                `${CAMERA_SERVICE_URL}/camera/capture-photo`,
+                `${getCameraServiceUrl()}/camera/capture-photo`,
                 {
                     method: "POST",
                     headers: {
@@ -744,7 +767,7 @@ function GameSession() {
 
                 try {
                     response = await fetch(
-                        `${CAMERA_SERVICE_URL}/camera/start`,
+                        `${getCameraServiceUrl()}/camera/start`,
                         {
                             method: "POST",
                             headers: {
@@ -833,7 +856,7 @@ function GameSession() {
     const stopCameraRecording = useCallback(async sessionId => {
         try {
             const response = await fetch(
-                `${CAMERA_SERVICE_URL}/camera/stop-session`,
+                `${getCameraServiceUrl()}/camera/stop-session`,
                 {
                     method: "POST",
                     headers: {
