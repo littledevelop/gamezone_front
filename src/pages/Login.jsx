@@ -50,11 +50,11 @@ function Login({ onLogin }) {
         <form onSubmit={handleLogin} className="login-form" noValidate>
           <div className="login-field">
             <label>Email Address</label>
-            <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="admin@zestopia.com" required />
+            <input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} placeholder="admin@zestopia.com" required />
           </div>
           <div className="login-field">
             <label>Password</label>
-            <input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••" required />
+            <input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••" required />
           </div>
 
           {message && <div className={`login-message ${status}`}>{message}</div>}

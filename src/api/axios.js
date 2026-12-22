@@ -1,10 +1,13 @@
 
 import axios from "axios";
 
+const configuredApiUrl = import.meta.env.VITE_API_URL;
+const apiBaseUrl = configuredApiUrl
+    ? configuredApiUrl.replace(/^\uFEFF/, "").trim().replace(/\/+$/, "")
+    : "/api";
+
 const api = axios.create({
-    baseURL:
-        import.meta.env.VITE_API_URL ||
-        (import.meta.env.DEV ? "/api" : "/api"),
+    baseURL: apiBaseUrl,
 
     headers: {
         "Content-Type": "application/json",
