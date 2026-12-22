@@ -265,55 +265,71 @@ function GameSession() {
                 );
             }
 
-            const camera = cameraResponse.data.data[0];
+            const assignedCameras =
+                cameraResponse.data.data;
+            let capturedCount = 0;
 
-            const databaseCameraId = Number(
-                camera.camera_id ?? camera.id
-            );
-
-            if (
-                !Number.isInteger(databaseCameraId) ||
-                databaseCameraId <= 0
+            for (
+                let index = 0;
+                index < assignedCameras.length;
+                index++
             ) {
-                throw new Error("Invalid database camera ID.");
-            }
+                const camera = assignedCameras[index];
+                const codeCameraId = /^camera_\d+$/i.test(
+                    String(camera.camera_code || "")
+                )
+                    ? String(camera.camera_code).toLowerCase()
+                    : `camera_${index + 1}`;
+                const databaseCameraId = Number(
+                    camera.camera_id ?? camera.id
+                );
 
-            const cameraId = "camera_1";
-
-            const response = await fetch(
-                `${getCameraServiceUrl()}/camera/capture-photo`,
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                        sessionId: session.id,
-                        cameraId,
-                        databaseCameraId,
-                    }),
+                if (
+                    !Number.isInteger(databaseCameraId) ||
+                    databaseCameraId <= 0
+                ) {
+                    throw new Error("Invalid database camera ID.");
                 }
-            );
 
-            let data;
-
-            try {
-                data = await response.json();
-            } catch (jsonError) {
-                throw new Error(
-                    "Camera service returned an invalid response.",
-                    { cause: jsonError }
+                const response = await fetch(
+                    `${getCameraServiceUrl()}/camera/capture-photo`,
+                    {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                        },
+                        body: JSON.stringify({
+                            sessionId: session.id,
+                            cameraId: codeCameraId,
+                            databaseCameraId,
+                        }),
+                    }
                 );
+
+                let data;
+
+                try {
+                    data = await response.json();
+                } catch (jsonError) {
+                    throw new Error(
+                        "Camera service returned an invalid response.",
+                        { cause: jsonError }
+                    );
+                }
+
+                if (!response.ok || !data.success) {
+                    throw new Error(
+                        data.error ||
+                        data.message ||
+                        `Photo capture failed for ${camera.camera_name || codeCameraId}.`
+                    );
+                }
+
+                capturedCount++;
             }
 
-            console.log("CAPTURE PHOTO RESPONSE:", data);
-
-            if (!response.ok || !data.success) {
-                throw new Error(
-                    data.error ||
-                    data.message ||
-                    "Photo capture failed."
-                );
+            if (capturedCount === 0) {
+                throw new Error("No camera photos were captured.");
             }
 
             setMessage("Photo captured and uploaded successfully");
@@ -744,7 +760,11 @@ function GameSession() {
                 index++
             ) {
                 const camera = assignedCameras[index];
-                const cameraId = `camera_${index + 1}`;
+                const cameraId = /^camera_\d+$/i.test(
+                    String(camera.camera_code || "")
+                )
+                    ? String(camera.camera_code).toLowerCase()
+                    : `camera_${index + 1}`;
 
                 const databaseCameraId = Number(
                     camera.camera_id ?? camera.id

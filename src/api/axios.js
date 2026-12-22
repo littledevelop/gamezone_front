@@ -4,7 +4,7 @@ import axios from "axios";
 const api = axios.create({
     baseURL:
         import.meta.env.VITE_API_URL ||
-        "http://10.209.246.210:5000/api",
+        (import.meta.env.DEV ? "/api" : "/api"),
 
     headers: {
         "Content-Type": "application/json",
