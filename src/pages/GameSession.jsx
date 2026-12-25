@@ -8,31 +8,54 @@ import { isAdminOrStaff } from "../utils/auth";
 import GameSessionStartModal from "../components/game-session/GameSessionStartModal";
 import GameSessionDetailModal from "../components/game-session/GameSessionDetailModal";
 
-const configuredCameraServiceUrl =
-    import.meta.env.VITE_CAMERA_SERVICE_URL?.trim();
-const CAMERA_SERVICE_URL = configuredCameraServiceUrl
-    ? configuredCameraServiceUrl.replace(/\/+$/, "")
-    : import.meta.env.DEV
-      ? `http://${window.location.hostname}:6100`
-      : "";
+const runCameraOperation = async (sessionId, action) => {
+    const startResponse = await api.post(
+        `/game-session/${sessionId}/camera-operations`,
+        { action }
+    );
+    const operationId = startResponse.data?.data?.operationId;
 
-const getCameraServiceUrl = () => {
-    if (!CAMERA_SERVICE_URL) {
+    if (!startResponse.data?.success || !operationId) {
         throw new Error(
-            "Camera service is not configured. Set VITE_CAMERA_SERVICE_URL in the deployment environment."
+            startResponse.data?.message ||
+            "The camera operation could not be started."
         );
     }
 
-    if (
-        import.meta.env.PROD &&
-        !/^https:\/\//i.test(CAMERA_SERVICE_URL)
-    ) {
-        throw new Error(
-            "The deployed camera service URL must use HTTPS. Configure VITE_CAMERA_SERVICE_URL with a secure camera-service endpoint."
+    const deadline = Date.now() + 22 * 60 * 1000;
+
+    while (Date.now() < deadline) {
+        const response = await api.get(
+            `/game-session/${sessionId}/camera-operations/${operationId}`
         );
+        const operation = response.data?.data;
+
+        if (!response.data?.success || !operation) {
+            throw new Error(
+                response.data?.message ||
+                "The camera operation status could not be read."
+            );
+        }
+
+        if (operation.status === "completed" && operation.success) {
+            return operation;
+        }
+
+        if (operation.status === "failed") {
+            throw new Error(
+                operation.message ||
+                "One or more camera commands failed."
+            );
+        }
+
+        if (operation.status !== "pending") {
+            throw new Error("The camera operation returned an invalid status.");
+        }
+
+        await new Promise(resolve => setTimeout(resolve, 1000));
     }
 
-    return CAMERA_SERVICE_URL;
+    throw new Error("The camera operation timed out.");
 };
 
 function GameSession() {
@@ -251,86 +274,7 @@ function GameSession() {
             setCapturingPhoto(true);
             setMessage("Capturing photo...");
 
-            const cameraResponse = await api.get(
-                `/game-cameras/game/${session.game_id}`
-            );
-
-            if (
-                !cameraResponse.data.success ||
-                !Array.isArray(cameraResponse.data.data) ||
-                cameraResponse.data.data.length === 0
-            ) {
-                throw new Error(
-                    "No active cameras are assigned to this game."
-                );
-            }
-
-            const assignedCameras =
-                cameraResponse.data.data;
-            let capturedCount = 0;
-
-            for (
-                let index = 0;
-                index < assignedCameras.length;
-                index++
-            ) {
-                const camera = assignedCameras[index];
-                const codeCameraId = /^camera_\d+$/i.test(
-                    String(camera.camera_code || "")
-                )
-                    ? String(camera.camera_code).toLowerCase()
-                    : `camera_${index + 1}`;
-                const databaseCameraId = Number(
-                    camera.camera_id ?? camera.id
-                );
-
-                if (
-                    !Number.isInteger(databaseCameraId) ||
-                    databaseCameraId <= 0
-                ) {
-                    throw new Error("Invalid database camera ID.");
-                }
-
-                const response = await fetch(
-                    `${getCameraServiceUrl()}/camera/capture-photo`,
-                    {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                        },
-                        body: JSON.stringify({
-                            sessionId: session.id,
-                            cameraId: codeCameraId,
-                            databaseCameraId,
-                        }),
-                    }
-                );
-
-                let data;
-
-                try {
-                    data = await response.json();
-                } catch (jsonError) {
-                    throw new Error(
-                        "Camera service returned an invalid response.",
-                        { cause: jsonError }
-                    );
-                }
-
-                if (!response.ok || !data.success) {
-                    throw new Error(
-                        data.error ||
-                        data.message ||
-                        `Photo capture failed for ${camera.camera_name || codeCameraId}.`
-                    );
-                }
-
-                capturedCount++;
-            }
-
-            if (capturedCount === 0) {
-                throw new Error("No camera photos were captured.");
-            }
+            await runCameraOperation(session.id, "capture-photo");
 
             setMessage("Photo captured and uploaded successfully");
 
@@ -487,16 +431,7 @@ function GameSession() {
             }
 
             try {
-                await startCameraRecording({
-                    sessionId,
-                    gameId: selectedBooking.game_id,
-                    playerName:
-                        selectedBooking.user_name ||
-                        selectedBooking.player_name ||
-                        selectedBooking.full_name ||
-                        "Player",
-                    gameName: selectedBooking.game_name || "Game",
-                });
+                await startCameraRecording({ sessionId });
 
                 const recordingRes = await api.put(
                     `/game-session/${sessionId}`,
@@ -640,12 +575,7 @@ function GameSession() {
                 );
             }
 
-            await startCameraRecording({
-                sessionId: session.id,
-                gameId: session.game_id,
-                playerName: session.user_name || "Player",
-                gameName: session.game_name || "Laser Tag",
-            });
+            await startCameraRecording({ sessionId: session.id });
 
             const recordingRes = await api.put(
                 `/game-session/${session.id}`,
@@ -715,159 +645,8 @@ function GameSession() {
     // START CAMERA RECORDING
     // -------------------------------------------------
 
-    const startCameraRecording = async ({
-        sessionId,
-        playerName,
-        gameName,
-        gameId,
-    }) => {
-        try {
-            if (!gameId) {
-                throw new Error("Game ID is missing.");
-            }
-
-            const cameraResponse = await api.get(
-                `/game-cameras/game/${gameId}`
-            );
-
-            console.log(
-                "GAME CAMERA API RESPONSE:",
-                cameraResponse.data
-            );
-
-            if (
-                !cameraResponse.data.success ||
-                !Array.isArray(cameraResponse.data.data)
-            ) {
-                throw new Error(
-                    "Failed to get cameras assigned to the game."
-                );
-            }
-
-            const assignedCameras = cameraResponse.data.data;
-
-            if (assignedCameras.length === 0) {
-                throw new Error(
-                    `No active cameras are assigned to game ${gameId}.`
-                );
-            }
-
-            const startedCameras = [];
-
-            for (
-                let index = 0;
-                index < assignedCameras.length;
-                index++
-            ) {
-                const camera = assignedCameras[index];
-                const cameraId = /^camera_\d+$/i.test(
-                    String(camera.camera_code || "")
-                )
-                    ? String(camera.camera_code).toLowerCase()
-                    : `camera_${index + 1}`;
-
-                const databaseCameraId = Number(
-                    camera.camera_id ?? camera.id
-                );
-
-                if (
-                    !Number.isInteger(databaseCameraId) ||
-                    databaseCameraId <= 0
-                ) {
-                    throw new Error(
-                        `Invalid database camera ID for ${camera.camera_name}.`
-                    );
-                }
-
-                console.log(
-                    `Starting ${camera.camera_name} as ${cameraId}`
-                );
-
-                let response;
-
-                try {
-                    response = await fetch(
-                        `${getCameraServiceUrl()}/camera/start`,
-                        {
-                            method: "POST",
-                            headers: {
-                                "Content-Type": "application/json",
-                            },
-                            body: JSON.stringify({
-                                sessionId,
-                                playerName,
-                                gameName,
-                                cameraId,
-                                databaseCameraId,
-                            }),
-                        }
-                    );
-                } catch (networkError) {
-                    console.error(
-                        "Camera Service Network Error:",
-                        networkError
-                    );
-
-                    throw new Error(
-                        "Camera service is not running. Please start the camera service on port 6100.",
-                        { cause: networkError }
-                    );
-                }
-
-                let data;
-
-                try {
-                    data = await response.json();
-                } catch (jsonError) {
-                    throw new Error(
-                        "Camera service returned an invalid response.",
-                        { cause: jsonError }
-                    );
-                }
-
-                console.log(
-                    `Camera Service Response (${cameraId}):`,
-                    data
-                );
-
-                if (!response.ok || !data.success) {
-                    throw new Error(
-                        data.message ||
-                        `Failed to start camera recording for ${camera.camera_name}.`
-                    );
-                }
-
-                startedCameras.push({
-                    databaseCameraId,
-                    cameraId,
-                    cameraName: camera.camera_name,
-                });
-
-                console.log(
-                    `Camera started successfully: ${camera.camera_name} → ${cameraId}`
-                );
-            }
-
-            if (startedCameras.length !== assignedCameras.length) {
-                throw new Error(
-                    "Not all assigned cameras were started."
-                );
-            }
-
-            console.log(
-                "ALL ASSIGNED CAMERAS STARTED:",
-                startedCameras
-            );
-
-            return {
-                success: true,
-                cameras: startedCameras,
-            };
-        } catch (error) {
-            console.error("Camera Start Error:", error);
-            throw error;
-        }
-    };
+    const startCameraRecording = async ({ sessionId }) =>
+        runCameraOperation(sessionId, "start");
 
     // -------------------------------------------------
     // STOP CAMERA RECORDING
@@ -875,40 +654,26 @@ function GameSession() {
 
     const stopCameraRecording = useCallback(async sessionId => {
         try {
-            const response = await fetch(
-                `${getCameraServiceUrl()}/camera/stop-session`,
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({ sessionId }),
-                }
+            const operation = await runCameraOperation(
+                sessionId,
+                "stop-session"
             );
-
-            let data;
-
-            try {
-                data = await response.json();
-            } catch {
-                throw new Error(
-                    "Camera service returned an invalid response."
-                );
-            }
-
-            console.log("STOP CAMERA RESPONSE:", data);
+            const uploadResults = operation.results.flatMap(result =>
+                result.data?.uploadResults || []
+            );
 
             return {
                 success:
-                    response.ok &&
-                    data.success === true &&
-                    (data.uploadResults || []).length > 0 &&
-                    data.uploadResults.every(
+                    operation.success === true &&
+                    uploadResults.length > 0 &&
+                    uploadResults.every(
                         item => item.success === true
                     ),
-                stopped: data.stoppedCameras || [],
-                uploadResults: data.uploadResults || [],
-                message: data.message || "Camera stop failed.",
+                stopped: operation.results.flatMap(result =>
+                    result.data?.stoppedCameras || []
+                ),
+                uploadResults,
+                message: operation.message || "Camera stop failed.",
             };
         } catch (error) {
             console.error("Camera Stop Error:", error);
